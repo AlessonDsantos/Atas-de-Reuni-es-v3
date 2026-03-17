@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Atas da Ala</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Biblioteca jsPDF via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+    <header>
+        <h1>Atas da Ala</h1>
+        <nav>
+            <button id="btn-nova-ata" class="btn-nav">Nova Ata</button>
+            <button id="btn-buscar-atas" class="btn-nav">Buscar Atas</button>
+        </nav>
+    </header>
+
+    <main id="app-container">
+        <!-- Seção: Seleção de Tipo de Ata -->
+        <section id="section-tipo-ata" class="view">
+            <h2>Escolha o tipo de reunião</h2>
+            <div class="card-container">
+                <button class="card-btn" data-tipo="sacramental">Reunião Sacramental</button>
+                <button class="card-btn" data-tipo="conselho">Conselho da Ala</button>
+                <button class="card-btn" data-tipo="bispado">Reunião do Bispado</button>
+            </div>
+        </section>
+
+        <!-- Seção: Formulários -->
+        <section id="section-formulario" class="view hidden">
+            <h2 id="form-title">Nova Ata</h2>
+            <form id="form-ata">
+                <input type="hidden" id="input-tipo-ata">
+                <div id="form-fields">
+                    <!-- Campos dinâmicos inseridos via JS -->
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn-save">Salvar Ata</button>
+                    <button type="button" class="btn-cancel" id="btn-cancelar">Cancelar</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Seção: Busca e Listagem -->
+        <section id="section-busca" class="view hidden">
+            <h2>Buscar Atas</h2>
+            <div class="search-container">
+                <input type="date" id="search-date">
+                <button id="btn-limpar-busca">Limpar Filtro</button>
+            </div>
+            <div id="lista-atas">
+                <!-- Lista de atas inserida via JS -->
+            </div>
+        </section>
+
+        <!-- Seção: Visualização de Ata -->
+        <section id="section-view-ata" class="view hidden">
+            <div id="ata-content-view">
+                <!-- Conteúdo da ata para visualização -->
+            </div>
+            <div class="view-actions">
+                <button id="btn-voltar-lista">Voltar</button>
+                <button id="btn-download-pdf-view" class="btn-save">Baixar PDF</button>
+            </div>
+        </section>
+    </main>
+
+    <script src="script.js"></script>
+</body>
+</html>
