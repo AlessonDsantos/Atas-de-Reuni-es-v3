@@ -1,7 +1,21 @@
 /**
  * Sistema de Atas da Ala
- * Lógica em JavaScript Puro
+ * Integração com Firebase Firestore
  */
+
+// Configuração do Firebase
+const firebaseConfig = {
+    apiKey: "AIzaSyDASIdYNkWBOmK3wAQIIrRfTXD_27P8enA",
+    authDomain: "atas-de-reunioes-2a9a8.firebaseapp.com",
+    projectId: "atas-de-reunioes-2a9a8",
+    storageBucket: "atas-de-reunioes-2a9a8.firebasestorage.app",
+    messagingSenderId: "663027366358",
+    appId: "1:663027366358:web:7ab54d951bb1f9190f8c77"
+};
+
+// Inicializar Firebase
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
 
 document.addEventListener("DOMContentLoaded", () => {
     // Seletores de Elementos
@@ -117,109 +131,146 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div class="form-group"><label>Data</label><input type="date" name="data" required></div>
                     <div class="form-group"><label>Presidindo</label><input type="text" name="presidindo" required></div>
                 </div>
-                <div class="form-group"><label>Participantes</label><textarea name="participantes"></textarea></div>
+                <div class="form-group"><label>Participantes</label><textarea name="participantes" placeholder="Lista de participantes..."></textarea></div>
                 <div class="form-group"><label>Assuntos</label><textarea name="assuntos"></textarea></div>
                 <div class="form-group"><label>Decisões</label><textarea name="decisoes"></textarea></div>
                 <div class="form-group"><label>Designações</label><textarea name="designacoes"></textarea></div>
             `;
         }
 
-        formTitle.innerText = "Nova Ata: " + title;
+        formTitle.textContent = `Nova Ata: ${title}`;
         formFields.innerHTML = fieldsHTML;
     }
 
-    // Salvar Ata
-    formAta.addEventListener("submit", (e) => {
+    // Envio do formulário
+    formAta.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const formData = new FormData(formAta);
-        const data = Object.fromEntries(formData.entries());
 
-        const novaAta = {
-            id: Date.now().toString(),
-            tipo: inputTipoAta.value,
+        const tipo = inputTipoAta.value;
+        const formData = new FormData(formAta);
+        const ata = {
+            tipo,
             createdAt: new Date().toISOString(),
-            ...data,
         };
 
-        const atas = JSON.parse(localStorage.getItem("atas-ala") || "[]");
-        atas.push(novaAta);
-        localStorage.setItem("atas-ala", JSON.stringify(atas));
+        for (const [key, value] of formData) {
+            if (value) {
+                ata[key] = value;
+            }
+        }
 
-        alert("Ata salva com sucesso!");
-        formAta.reset();
-        showSection("section-busca");
-        renderListaAtas();
+        try {
+            // Salvar no Firestore
+            await db.collection("atas").add(ata);
+            alert("Ata salva com sucesso!");
+            formAta.reset();
+            showSection("section-tipo-ata");
+        } catch (error) {
+            console.error("Erro ao salvar ata:", error);
+            alert("Erro ao salvar ata. Verifique a conexão com o Firebase.");
+        }
     });
 
-    // --- Listagem e Busca ---
+    // --- Busca e Listagem ---
 
-    function renderListaAtas(filtroData = "") {
-        const atas = JSON.parse(localStorage.getItem("atas-ala") || "[]");
-        listaAtas.innerHTML = "";
+    async function renderListaAtas(dataFiltro = "") {
+        try {
+            let query = db.collection("atas");
 
-        const atasFiltradas = filtroData
-            ? atas.filter((a) => a.data === filtroData)
-            : atas;
+            if (dataFiltro) {
+                // Filtrar por data (formato YYYY-MM-DD)
+                const dataInicio = new Date(dataFiltro);
+                const dataFim = new Date(dataFiltro);
+                dataFim.setDate(dataFim.getDate() + 1);
 
-        if (atasFiltradas.length === 0) {
-            listaAtas.innerHTML = 
-                "<p style=\"text-align:center; padding: 2rem; color: #666;\">Nenhuma ata encontrada.</p>";
-            return;
+                query = query
+                    .where("data", ">=", dataInicio.toISOString().split("T")[0])
+                    .where("data", "<", dataFim.toISOString().split("T")[0]);
+            }
+
+            const snapshot = await query.orderBy("createdAt", "desc").get();
+            const atas = [];
+
+            snapshot.forEach((doc) => {
+                atas.push({
+                    id: doc.id,
+                    ...doc.data(),
+                });
+            });
+
+            listaAtas.innerHTML = "";
+
+            if (atas.length === 0) {
+                listaAtas.innerHTML = "<p>Nenhuma ata encontrada.</p>";
+                return;
+            }
+
+            atas.forEach((ata) => {
+                const tipoFormatado = {
+                    sacramental: "Reunião Sacramental",
+                    conselho: "Conselho da Ala",
+                    bispado: "Reunião do Bispado",
+                }[ata.tipo];
+
+                const dataFormatada = ata.data
+                    ? ata.data.split("-").reverse().join("/")
+                    : "Data não definida";
+
+                const ataItem = document.createElement("div");
+                ataItem.className = "ata-item";
+                ataItem.innerHTML = `
+                    <div class="ata-info">
+                        <h3>${tipoFormatado}</h3>
+                        <p>Data: ${dataFormatada} | Ala: ${ata.ala || "N/A"}</p>
+                    </div>
+                    <div class="ata-actions">
+                        <button class="btn-view" data-id="${ata.id}">Visualizar</button>
+                        <button class="btn-pdf" data-id="${ata.id}">PDF</button>
+                        <button class="btn-delete" data-id="${ata.id}" style="background-color: #e74c3c; color: white;">Excluir</button>
+                    </div>
+                `;
+
+                listaAtas.appendChild(ataItem);
+            });
+
+            // Adicionar event listeners aos botões
+            document.querySelectorAll(".btn-view").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const id = btn.getAttribute("data-id");
+                    visualizarAta(id);
+                });
+            });
+
+            document.querySelectorAll(".btn-pdf").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const id = btn.getAttribute("data-id");
+                    gerarPDF(id);
+                });
+            });
+
+            document.querySelectorAll(".btn-delete").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const id = btn.getAttribute("data-id");
+                    deletarAta(id);
+                });
+            });
+        } catch (error) {
+            console.error("Erro ao carregar atas:", error);
+            listaAtas.innerHTML = "<p>Erro ao carregar atas. Verifique a conexão com o Firebase.</p>";
         }
-
-        // Ordenar por data (mais recente primeiro)
-        atasFiltradas.sort((a, b) => new Date(b.data) - new Date(a.data));
-
-        atasFiltradas.forEach((ata) => {
-            const item = document.createElement("div");
-            item.className = "ata-item";
-
-            const tipoFormatado = {
-                sacramental: "Reunião Sacramental",
-                conselho: "Conselho da Ala",
-                bispado: "Reunião do Bispado",
-            }[ata.tipo];
-
-            const dataFormatada = ata.data.split("-").reverse().join("/");
-
-            item.innerHTML = `
-                <div class="ata-info">
-                    <h3>${tipoFormatado}</h3>
-                    <p>Data: ${dataFormatada} | Ala: ${ata.ala || "N/A"}</p>
-                </div>
-                <div class="ata-actions">
-                    <button class="btn-view" data-id="${ata.id}">Visualizar</button>
-                    <button class="btn-pdf" data-id="${ata.id}">PDF</button>
-                    <button class="btn-cancel" style="background-color:#e74c3c" data-id="${ata.id}" onclick="deletarAta(\'${ata.id}\')">Excluir</button>
-                </div>
-            `;
-            listaAtas.appendChild(item);
-        });
-
-        // Eventos dos botões da lista
-        document.querySelectorAll(".btn-view").forEach((btn) => {
-            btn.addEventListener("click", () => {
-                const id = btn.getAttribute("data-id");
-                visualizarAta(id);
-            });
-        });
-
-        document.querySelectorAll(".btn-pdf").forEach((btn) => {
-            btn.addEventListener("click", () => {
-                const id = btn.getAttribute("data-id");
-                gerarPDF(id);
-            });
-        });
     }
 
-    window.deletarAta = (id) => {
+    async function deletarAta(id) {
         if (confirm("Deseja realmente excluir esta ata?")) {
-            const atas = JSON.parse(localStorage.getItem("atas-ala") || "[]");
-            const novasAtas = atas.filter((a) => a.id !== id);
-            localStorage.setItem("atas-ala", JSON.stringify(novasAtas));
-            renderListaAtas(searchDate.value);
+            try {
+                await db.collection("atas").doc(id).delete();
+                renderListaAtas(searchDate.value);
+            } catch (error) {
+                console.error("Erro ao excluir ata:", error);
+                alert("Erro ao excluir ata.");
+            }
         }
-    };
+    }
 
     searchDate.addEventListener("change", () => {
         renderListaAtas(searchDate.value);
@@ -232,22 +283,33 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // --- Visualização e PDF ---
 
-    function visualizarAta(id) {
-        const atas = JSON.parse(localStorage.getItem("atas-ala") || "[]");
-        const ata = atas.find((a) => a.id === id);
-        if (!ata) return;
+    async function visualizarAta(id) {
+        try {
+            const doc = await db.collection("atas").doc(id).get();
+            if (!doc.exists) return;
 
-        currentAta = ata;
-        showSection("section-view-ata");
+            const ata = {
+                id: doc.id,
+                ...doc.data(),
+            };
 
-        const dataFormatada = ata.data.split("-").reverse().join("/");
+            currentAta = ata;
+            showSection("section-view-ata");
 
-        if (ata.tipo === "sacramental") {
-            renderVisualizacaoSacramental(ata, dataFormatada);
-        } else if (ata.tipo === "conselho") {
-            renderVisualizacaoConselho(ata, dataFormatada);
-        } else if (ata.tipo === "bispado") {
-            renderVisualizacaoBispado(ata, dataFormatada);
+            const dataFormatada = ata.data
+                ? ata.data.split("-").reverse().join("/")
+                : "Data não definida";
+
+            if (ata.tipo === "sacramental") {
+                renderVisualizacaoSacramental(ata, dataFormatada);
+            } else if (ata.tipo === "conselho") {
+                renderVisualizacaoConselho(ata, dataFormatada);
+            } else if (ata.tipo === "bispado") {
+                renderVisualizacaoBispado(ata, dataFormatada);
+            }
+        } catch (error) {
+            console.error("Erro ao visualizar ata:", error);
+            alert("Erro ao carregar ata.");
         }
     }
 
@@ -523,341 +585,192 @@ document.addEventListener("DOMContentLoaded", () => {
         if (currentAta) gerarPDF(currentAta.id);
     });
 
-    function gerarPDF(id) {
-        const atas = JSON.parse(localStorage.getItem("atas-ala") || "[]");
-        const ata = atas.find((a) => a.id === id);
-        if (!ata) return;
+    async function gerarPDF(id) {
+        try {
+            const doc = await db.collection("atas").doc(id).get();
+            if (!doc.exists) return;
 
-        const { jsPDF } = window.jspdf;
-        const doc = new jsPDF();
+            const ata = {
+                id: doc.id,
+                ...doc.data(),
+            };
 
-        const tipoFormatado = {
-            sacramental: "REUNIÃO SACRAMENTAL",
-            conselho: "CONSELHO DA ALA",
-            bispado: "REUNIÃO DO BISPADO",
-        }[ata.tipo];
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF();
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            let yPosition = 10;
 
-        const dataFormatada = ata.data.split("-").reverse().join("/");
+            // Função auxiliar para adicionar texto
+            const addText = (text, x, y, options = {}) => {
+                pdf.setFontSize(options.fontSize || 12);
+                pdf.setFont(undefined, options.bold ? "bold" : "normal");
+                pdf.text(text, x, y);
+            };
 
-        let y = 10; // Posição Y inicial
-        const marginX = 15; // Margem esquerda e direita
-        const pageWidth = doc.internal.pageSize.getWidth();
-        const lineHeight = 5; // Espaçamento entre linhas
+            // Função para adicionar linha
+            const addLine = (x1, y1, x2, y2) => {
+                pdf.setDrawColor(0);
+                pdf.line(x1, y1, x2, y2);
+            };
 
-        // Função auxiliar para adicionar texto e controlar quebra de página
-        const addText = (text, x, yPos, options = {}) => {
-            if (yPos > 280) { // Se estiver perto do final da página
-                doc.addPage();
-                yPos = 10; // Resetar Y para nova página
+            // Função para adicionar seção com título cinza
+            const addSection = (title, yPos) => {
+                pdf.setFillColor(230, 230, 230);
+                pdf.rect(10, yPos, pageWidth - 20, 7, "F");
+                pdf.setFontSize(10);
+                pdf.setFont(undefined, "bold");
+                pdf.text(title, 12, yPos + 5);
+                return yPos + 10;
+            };
+
+            // Função para adicionar tabela simples
+            const addTableRow = (label, value, yPos, fullWidth = false) => {
+                const labelWidth = fullWidth ? pageWidth - 40 : (pageWidth - 30) / 2;
+                pdf.setFontSize(9);
+                pdf.setFont(undefined, "bold");
+                pdf.text(label, 12, yPos);
+                pdf.setFont(undefined, "normal");
+                const lines = pdf.splitTextToSize(value, labelWidth - 5);
+                pdf.text(lines, 12 + (fullWidth ? 0 : labelWidth), yPos);
+                return yPos + Math.max(5, lines.length * 4) + 2;
+            };
+
+            if (ata.tipo === "sacramental") {
+                // Cabeçalho
+                pdf.setFontSize(9);
+                pdf.setFont(undefined, "bold");
+                pdf.text("A IGREJA DE", 12, yPosition);
+                pdf.text("JESUS CRISTO", 12, yPosition + 4);
+                pdf.text("DOS SANTOS", 12, yPosition + 8);
+                pdf.text("DOS ÚLTIMOS DIAS", 12, yPosition + 12);
+
+                pdf.setFontSize(14);
+                pdf.setFont(undefined, "bold");
+                pdf.text("Ata de Reunião Sacramental", pageWidth / 2, yPosition + 8, { align: "center" });
+
+                pdf.setFontSize(9);
+                pdf.setFont(undefined, "normal");
+                pdf.text("Modelo de Ata para Reuniões Sacramentais das Alas.", pageWidth / 2, yPosition + 14, { align: "center" });
+
+                addLine(10, yPosition + 18, pageWidth - 10, yPosition + 18);
+                yPosition += 25;
+
+                // Seção 1 - ABERTURA
+                yPosition = addSection("1 - ABERTURA", yPosition);
+                yPosition = addTableRow("Ala", ata.ala || "", yPosition);
+                yPosition = addTableRow("Data", ata.data || "", yPosition);
+                yPosition = addTableRow("Frequência", ata.frequencia || "", yPosition);
+                yPosition = addTableRow("Presidindo", ata.presidindo || "", yPosition);
+                yPosition = addTableRow("Dirigindo", ata.dirigindo || "", yPosition);
+                yPosition = addTableRow("Reconhecimento de Autoridades", ata.reconhecimento_autoridades || "", yPosition, true);
+                yPosition = addTableRow("Reconhecimento de Visitantes", ata.reconhecimento_visitantes || "", yPosition, true);
+                yPosition = addTableRow("Anúncios", ata.anuncios || "", yPosition, true);
+                yPosition = addTableRow("Regente", ata.regente || "", yPosition);
+                yPosition = addTableRow("Organista", ata.organista || "", yPosition);
+                yPosition = addTableRow("1º Hino Nº", ata.hino1_no || "", yPosition);
+                yPosition = addTableRow("1ª Oração", ata.oracao1 || "", yPosition);
+
+                // Seção 2 - CHAMADOS
+                yPosition = addSection("2 - CHAMADOS, APOIOS, DESOBRIGAÇÕES, VOTOS DE PLENA ACEITAÇÃO", yPosition);
+                yPosition = addTableRow("NOMES E INDICAÇÕES NO VERSO", ata.chamados_apoios || "", yPosition, true);
+
+                // Seção 3 - SACRAMENTO
+                yPosition = addSection("3 - SACRAMENTO", yPosition);
+                yPosition = addTableRow("Hino Nº", ata.hino_sacramento || "", yPosition);
+
+                // Seção 4 - DISCURSOS
+                yPosition = addSection("4 - DISCURSOS - 1ª Parte", yPosition);
+                yPosition = addTableRow("1º Orador", ata.orador1 || "", yPosition, true);
+                yPosition = addTableRow("2º Orador", ata.orador2 || "", yPosition, true);
+                yPosition = addTableRow("Hino Especial Nº", ata.hino_especial || "", yPosition);
+
+                // Seção 5 - ÚLTIMO ORADOR
+                yPosition = addSection("5 - ÚLTIMO ORADOR E ENCERRAMENTO", yPosition);
+                yPosition = addTableRow("ÚLTIMO ORADOR", ata.orador_ultimo || "", yPosition, true);
+                yPosition = addTableRow("ÚLTIMO HINO Nº", ata.hino_ultimo_no || "", yPosition);
+                yPosition = addTableRow("ÚLTIMA ORAÇÃO", ata.oracao_ultima || "", yPosition);
+
+                // Rodapé
+                pdf.setFontSize(8);
+                pdf.setFont(undefined, "italic");
+                pdf.text("LDS - Registro de Reunião Sacramental", pageWidth / 2, pageHeight - 10, { align: "center" });
+            } else if (ata.tipo === "conselho") {
+                // Cabeçalho
+                pdf.setFontSize(14);
+                pdf.setFont(undefined, "bold");
+                pdf.text("CONSELHO DA ALA", pageWidth / 2, yPosition, { align: "center" });
+                yPosition += 8;
+
+                pdf.setFontSize(10);
+                pdf.setFont(undefined, "normal");
+                pdf.text(`Data: ${ata.data || ""}`, pageWidth / 2, yPosition, { align: "center" });
+
+                addLine(10, yPosition + 3, pageWidth - 10, yPosition + 3);
+                yPosition += 10;
+
+                // Seções
+                yPosition = addSection("1 - INFORMAÇÕES GERAIS", yPosition);
+                yPosition = addTableRow("Presidindo", ata.presidindo || "", yPosition, true);
+
+                yPosition = addSection("2 - PARTICIPANTES", yPosition);
+                yPosition = addTableRow("Participantes", ata.participantes || "", yPosition, true);
+
+                yPosition = addSection("3 - ASSUNTOS DISCUTIDOS", yPosition);
+                yPosition = addTableRow("Assuntos Discutidos", ata.assuntos || "", yPosition, true);
+
+                yPosition = addSection("4 - DECISÕES", yPosition);
+                yPosition = addTableRow("Decisões", ata.decisoes || "", yPosition, true);
+
+                yPosition = addSection("5 - TAREFAS DESIGNADAS", yPosition);
+                yPosition = addTableRow("Tarefas Designadas", ata.tarefas || "", yPosition, true);
+
+                // Rodapé
+                pdf.setFontSize(8);
+                pdf.setFont(undefined, "italic");
+                pdf.text("LDS - Registro de Reunião do Conselho da Ala", pageWidth / 2, pageHeight - 10, { align: "center" });
+            } else if (ata.tipo === "bispado") {
+                // Cabeçalho
+                pdf.setFontSize(14);
+                pdf.setFont(undefined, "bold");
+                pdf.text("REUNIÃO DO BISPADO", pageWidth / 2, yPosition, { align: "center" });
+                yPosition += 8;
+
+                pdf.setFontSize(10);
+                pdf.setFont(undefined, "normal");
+                pdf.text(`Data: ${ata.data || ""}`, pageWidth / 2, yPosition, { align: "center" });
+
+                addLine(10, yPosition + 3, pageWidth - 10, yPosition + 3);
+                yPosition += 10;
+
+                // Seções
+                yPosition = addSection("1 - INFORMAÇÕES GERAIS", yPosition);
+                yPosition = addTableRow("Presidindo", ata.presidindo || "", yPosition, true);
+
+                yPosition = addSection("2 - PARTICIPANTES", yPosition);
+                yPosition = addTableRow("Participantes", ata.participantes || "", yPosition, true);
+
+                yPosition = addSection("3 - ASSUNTOS", yPosition);
+                yPosition = addTableRow("Assuntos", ata.assuntos || "", yPosition, true);
+
+                yPosition = addSection("4 - DECISÕES", yPosition);
+                yPosition = addTableRow("Decisões", ata.decisoes || "", yPosition, true);
+
+                yPosition = addSection("5 - DESIGNAÇÕES", yPosition);
+                yPosition = addTableRow("Designações", ata.designacoes || "", yPosition, true);
+
+                // Rodapé
+                pdf.setFontSize(8);
+                pdf.setFont(undefined, "italic");
+                pdf.text("LDS - Registro de Reunião do Bispado", pageWidth / 2, pageHeight - 10, { align: "center" });
             }
-            doc.text(text, x, yPos, options);
-            return yPos; // Retorna a nova posição Y
-        };
 
-        // Função para adicionar um título de seção com barra cinza
-        const addSectionBar = (title, sectionNumber) => {
-            y += 10; // Espaço antes da barra
-            doc.setFillColor(230, 230, 230); // Cor cinza clara
-            doc.rect(marginX, y, pageWidth - 2 * marginX, 8, 'F'); // Desenha a barra
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(10);
-            doc.setTextColor(0, 0, 0); // Cor do texto preta
-            addText(`${sectionNumber}- ${title}`, marginX + 2, y + 5, { align: 'left' });
-            y += 12; // Espaço após a barra
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(9);
-        };
-
-        // Função para adicionar um campo dentro de uma célula
-        const addFieldToCell = (label, value, x, yPos, width, height) => {
-            doc.setFont("helvetica", "bold");
-            doc.text(label, x + 1, yPos + 3); // Label dentro da célula
-            doc.setFont("helvetica", "normal");
-            const splitValue = doc.splitTextToSize(value ? value.toString() : '', width - 2);
-            doc.text(splitValue, x + 1, yPos + 3 + lineHeight); // Valor abaixo do label
-        };
-
-        if (ata.tipo === "sacramental") {
-            // --- Cabeçalho Institucional (similar à imagem) ---
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(8);
-            doc.text("A IGREJA DE", marginX, y);
-            doc.setFontSize(12);
-            doc.text("JESUS CRISTO", marginX, y + 4);
-            doc.setFontSize(8);
-            doc.text("DOS SANTOS", marginX, y + 8);
-            doc.text("DOS ÚLTIMOS DIAS", marginX, y + 12);
-
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(12);
-            doc.text("Ata de Reunião Sacramental", marginX + 60, y + 4);
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(8);
-            doc.text("Modelo de Ata para Reuniões Sacramentais das Alas.", marginX + 60, y + 8);
-
-            doc.line(marginX, y + 15, pageWidth - marginX, y + 15); // Linha divisória
-            y += 20; // Espaço após o cabeçalho
-
-            // --- SEÇÃO 1 — ABERTURA ---
-            addSectionBar("ABERTURA", 1);
-
-            // Grid para Ala, Data, Frequência
-            let currentX = marginX;
-            let currentY = y;
-            let cellHeight = 10;
-
-            // Linha 1: Ala, Data, Frequência
-            doc.rect(currentX, currentY, 60, cellHeight); // Ala
-            addFieldToCell("Ala", ata.ala, currentX, currentY, 60, cellHeight);
-            currentX += 60;
-            doc.rect(currentX, currentY, 60, cellHeight); // Data
-            addFieldToCell("Data", dataFormatada, currentX, currentY, 60, cellHeight);
-            currentX += 60;
-            doc.rect(currentX, currentY, pageWidth - marginX - currentX, cellHeight); // Frequência
-            addFieldToCell("Frequência", ata.frequencia, currentX, currentY, pageWidth - marginX - currentX, cellHeight);
-            currentY += cellHeight;
-            currentX = marginX;
-
-            // Linha 2: Presidindo, Dirigindo
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Presidindo
-            addFieldToCell("Presidindo", ata.presidindo, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentX += (pageWidth - 2 * marginX) / 2;
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Dirigindo
-            addFieldToCell("Dirigindo", ata.dirigindo, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentY += cellHeight;
-            currentX = marginX;
-
-            // Linha 3: Reconhecimento de Autoridades, Reconhecimento de Visitantes
-            cellHeight = 20; // Altura maior para textareas
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Autoridades
-            addFieldToCell("Reconhecimento de Autoridades", ata.reconhecimento_autoridades, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentX += (pageWidth - 2 * marginX) / 2;
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Visitantes
-            addFieldToCell("Reconhecimento de Visitantes", ata.reconhecimento_visitantes, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentY += cellHeight;
-            currentX = marginX;
-
-            // Linha 4: Anúncios
-            cellHeight = 20; // Altura maior para textarea
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Anúncios
-            addFieldToCell("Anúncios", ata.anuncios, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // Regente e Organista
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 10;
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Regente
-            addFieldToCell("Regente", ata.regente, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentX += (pageWidth - 2 * marginX) / 2;
-            doc.rect(currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight); // Organista
-            addFieldToCell("Organista", ata.organista, currentX, currentY, (pageWidth - 2 * marginX) / 2, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // 1º Hino Nº e 1ª Oração
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 10;
-            doc.rect(currentX, currentY, 60, cellHeight); // 1º Hino Nº
-            addFieldToCell("1º Hino Nº", ata.hino1_no, currentX, currentY, 60, cellHeight);
-            currentX += 60;
-            doc.rect(currentX, currentY, pageWidth - marginX - currentX, cellHeight); // 1ª Oração
-            addFieldToCell("1ª Oração", ata.oracao1, currentX, currentY, pageWidth - marginX - currentX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // --- SEÇÃO 2 — CHAMADOS, APOIOS, DESOBRIGAÇÕES, VOTOs DE PLENA ACEITAÇÃO ---
-            addSectionBar("CHAMADOS, APOIOS, DESOBRIGAÇÕES, VOTOs DE PLENA ACEITAÇÃO", 2);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 20;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Chamados
-            addFieldToCell("NOMES E INDICAÇÕES NO VERSO", ata.chamados_apoios, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // --- SEÇÃO 3 — SACRAMENTO ---
-            addSectionBar("SACRAMENTO", 3);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 10;
-            doc.rect(currentX, currentY, 60, cellHeight); // Hino do Sacramento Nº
-            addFieldToCell("Hino Nº", ata.hino_sacramento, currentX, currentY, 60, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // --- SEÇÃO 4 — DISCURSOS - 1ª Parte ---
-            addSectionBar("DISCURSOS - 1ª Parte", 4);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 10;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // 1º Orador
-            addFieldToCell("1º Orador", ata.orador1, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // 2º Orador
-            addFieldToCell("2º Orador", ata.orador2, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            doc.rect(currentX, currentY, 60, cellHeight); // Hino Especial Nº
-            addFieldToCell("Hino Especial Nº", ata.hino_especial, currentX, currentY, 60, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // --- SEÇÃO 5 — ÚLTIMO ORADOR E ENCERRAMENTO ---
-            addSectionBar("ÚLTIMO ORADOR E ENCERRAMENTO", 5);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 10;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Último Orador
-            addFieldToCell("Último Orador", ata.orador_ultimo, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            doc.rect(currentX, currentY, 60, cellHeight); // Último Hino Nº
-            addFieldToCell("Último Hino Nº", ata.hino_ultimo_no, currentX, currentY, 60, cellHeight);
-            currentX += 60;
-            doc.rect(currentX, currentY, pageWidth - marginX - currentX, cellHeight); // Última Oração
-            addFieldToCell("Última Oração", ata.oracao_ultima, currentX, currentY, pageWidth - marginX - currentX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5; // Atualiza y global
-
-            // Rodapé opcional
-            doc.setFont("helvetica", "italic");
-            doc.setFontSize(8);
-            doc.text("LDS - Registro de Reunião Sacramental", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: "center" });
-
-        } else if (ata.tipo === "conselho") {
-            // --- Cabeçalho para Conselho da Ala ---
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(16);
-            y = addText(tipoFormatado, pageWidth / 2, y + 10, { align: "center" });
-            doc.setFontSize(12);
-            y = addText(`Data: ${dataFormatada}`, pageWidth / 2, y + 5, { align: "center" });
-            doc.line(marginX, y + 5, pageWidth - marginX, y + 5); // Linha divisória
-            y += 15; // Espaço após o cabeçalho
-
-            // --- SEÇÃO 1 — INFORMAÇÕES GERAIS ---
-            addSectionBar("INFORMAÇÕES GERAIS", 1);
-            let currentX = marginX;
-            let currentY = y;
-            let cellHeight = 10;
-
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Presidindo
-            addFieldToCell("Presidindo", ata.presidindo, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 2 — PARTICIPANTES ---
-            addSectionBar("PARTICIPANTES", 2);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Participantes
-            addFieldToCell("Participantes", ata.participantes, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 3 — ASSUNTOS DISCUTIDOS ---
-            addSectionBar("ASSUNTOS DISCUTIDOS", 3);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 40;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Assuntos
-            addFieldToCell("Assuntos Discutidos", ata.assuntos, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 4 — DECISÕES ---
-            addSectionBar("DECISÕES", 4);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Decisões
-            addFieldToCell("Decisões", ata.decisoes, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 5 — TAREFAS DESIGNADAS ---
-            addSectionBar("TAREFAS DESIGNADAS", 5);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Tarefas
-            addFieldToCell("Tarefas Designadas", ata.tarefas, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // Rodapé opcional
-            doc.setFont("helvetica", "italic");
-            doc.setFontSize(8);
-            doc.text("LDS - Registro de Reunião do Conselho da Ala", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: "center" });
-
-        } else if (ata.tipo === "bispado") {
-            // --- Cabeçalho para Reunião do Bispado ---
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(16);
-            y = addText(tipoFormatado, pageWidth / 2, y + 10, { align: "center" });
-            doc.setFontSize(12);
-            y = addText(`Data: ${dataFormatada}`, pageWidth / 2, y + 5, { align: "center" });
-            doc.line(marginX, y + 5, pageWidth - marginX, y + 5); // Linha divisória
-            y += 15; // Espaço após o cabeçalho
-
-            // --- SEÇÃO 1 — INFORMAÇÕES GERAIS ---
-            addSectionBar("INFORMAÇÕES GERAIS", 1);
-            let currentX = marginX;
-            let currentY = y;
-            let cellHeight = 10;
-
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Presidindo
-            addFieldToCell("Presidindo", ata.presidindo, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 2 — PARTICIPANTES ---
-            addSectionBar("PARTICIPANTES", 2);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Participantes
-            addFieldToCell("Participantes", ata.participantes, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 3 — ASSUNTOS ---
-            addSectionBar("ASSUNTOS", 3);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 40;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Assuntos
-            addFieldToCell("Assuntos", ata.assuntos, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 4 — DECISÕES ---
-            addSectionBar("DECISÕES", 4);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Decisões
-            addFieldToCell("Decisões", ata.decisoes, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // --- SEÇÃO 5 — DESIGNAÇÕES ---
-            addSectionBar("DESIGNAÇÕES", 5);
-            currentX = marginX;
-            currentY = y;
-            cellHeight = 30;
-            doc.rect(currentX, currentY, pageWidth - 2 * marginX, cellHeight); // Designações
-            addFieldToCell("Designações", ata.designacoes, currentX, currentY, pageWidth - 2 * marginX, cellHeight);
-            currentY += cellHeight;
-            y = currentY + 5;
-
-            // Rodapé opcional
-            doc.setFont("helvetica", "italic");
-            doc.setFontSize(8);
-            doc.text("LDS - Registro de Reunião do Bispado", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: "center" });
+            // Salvar PDF
+            const nomeArquivo = `Ata_${ata.tipo}_${ata.data || "sem-data"}.pdf`;
+            pdf.save(nomeArquivo);
+        } catch (error) {
+            console.error("Erro ao gerar PDF:", error);
+            alert("Erro ao gerar PDF.");
         }
-
-        doc.save(`Ata_${ata.tipo}_${ata.data}.pdf`);
     }
 });
